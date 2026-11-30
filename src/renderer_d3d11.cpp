@@ -2773,33 +2773,45 @@ namespace bgfx { namespace d3d11
 #if BGFX_CONFIG_OCT_NATIVE_SHADERS
 		void bindNativeResources(const ShaderD3D11* _shader, bool _fragment)
 		{
-			for (uint8_t ii = 0; ii < _shader->m_numNativeSrvs; ++ii)
+			for (uint8_t ii = 0; ii < _shader->m_numNativeSrvs; )
 			{
 				const NativeResourceSlot& res = _shader->m_nativeSrvs[ii];
-				ID3D11ShaderResourceView* srv = m_textureStage.m_srv[res.m_bindStage];
+				ID3D11ShaderResourceView* srvs[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT];
+				uint32_t count = 0;
+				do
+				{
+					srvs[count++] = m_textureStage.m_srv[_shader->m_nativeSrvs[ii++].m_bindStage];
+				}
+				while (ii < _shader->m_numNativeSrvs && _shader->m_nativeSrvs[ii].m_slot == res.m_slot + count);
 
 				if (_fragment)
 				{
-					m_deviceCtx->PSSetShaderResources(res.m_slot, 1, &srv);
+					m_deviceCtx->PSSetShaderResources(res.m_slot, count, srvs);
 				}
 				else
 				{
-					m_deviceCtx->VSSetShaderResources(res.m_slot, 1, &srv);
+					m_deviceCtx->VSSetShaderResources(res.m_slot, count, srvs);
 				}
 			}
 
-			for (uint8_t ii = 0; ii < _shader->m_numNativeSamplers; ++ii)
+			for (uint8_t ii = 0; ii < _shader->m_numNativeSamplers; )
 			{
 				const NativeResourceSlot& res = _shader->m_nativeSamplers[ii];
-				ID3D11SamplerState* sampler = m_textureStage.m_sampler[res.m_bindStage];
+				ID3D11SamplerState* samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT];
+				uint32_t count = 0;
+				do
+				{
+					samplers[count++] = m_textureStage.m_sampler[_shader->m_nativeSamplers[ii++].m_bindStage];
+				}
+				while (ii < _shader->m_numNativeSamplers && _shader->m_nativeSamplers[ii].m_slot == res.m_slot + count);
 
 				if (_fragment)
 				{
-					m_deviceCtx->PSSetSamplers(res.m_slot, 1, &sampler);
+					m_deviceCtx->PSSetSamplers(res.m_slot, count, samplers);
 				}
 				else
 				{
-					m_deviceCtx->VSSetSamplers(res.m_slot, 1, &sampler);
+					m_deviceCtx->VSSetSamplers(res.m_slot, count, samplers);
 				}
 			}
 		}
