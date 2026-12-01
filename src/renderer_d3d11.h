@@ -147,16 +147,6 @@ namespace bgfx { namespace d3d11
 		uint8_t  m_instanced;
 	};
 
-	/// Octarine: how many distinct values one externally fed constant buffer can hold at the
-	/// same time within a frame. The client draws one preview pane per CRenderScene and each
-	/// pane feeds its own copy of the large per view blocks, so this is the number of panes a
-	/// frame can carry before slices have to alias and the last writer wins again.
-	constexpr uint32_t kMaxNativeConstantBufferSlices = 8;
-
-	/// Octarine: how many times within a frame the buffer may switch between those slices.
-	/// Panes can interleave, so this is deliberately larger than the slice count.
-	constexpr uint32_t kMaxNativeConstantBufferUses = 16;
-
 	/// Octarine: one buffer of the ring behind a native constant buffer, with a CPU mirror of
 	/// what it holds. The mirror is what keeps the ring cheap: a slice whose mirror already
 	/// matches the incoming bytes is reused with no upload at all, which is the entire cost of
@@ -176,7 +166,7 @@ namespace bgfx { namespace d3d11
 	struct NativeConstantBufferUse
 	{
 		uint32_t m_set;
-		uint8_t  m_slice;
+		uint32_t m_slice;
 	};
 
 	/// Octarine: one constant buffer a native shader declares. The bytes arrive through bgfx's
@@ -191,15 +181,16 @@ namespace bgfx { namespace d3d11
 		uint32_t m_size;
 		uint8_t  m_slot;
 
-		/// Octarine: ring state. Only a buffer fed from outside, which is one whose
-		/// m_scratchOffset is UINT32_MAX, ever grows past the single slice that wraps m_buffer;
-		/// a buffer on the uniform path is committed into m_buffer at submit as before.
-		NativeConstantBufferSlice m_slices[kMaxNativeConstantBufferSlices];
-		NativeConstantBufferUse   m_uses[kMaxNativeConstantBufferUses];
+		/// Octarine: ring state. Only externally fed buffers allocate slices and a history of writes.
+		/// Uniforms continue to use m_buffer at submit.
+		NativeConstantBufferSlice* m_slices;
+		NativeConstantBufferUse* m_uses;
 		uint32_t m_ringFrame;  //!< Frame m_uses belongs to; anything older means nothing is staged.
-		uint8_t  m_numSlices;
-		uint8_t  m_numUses;
-		uint8_t  m_lastSlice;  //!< Slice the previous frame left staged.
+		uint32_t m_sliceCapacity;
+		uint32_t m_useCapacity;
+		uint32_t m_numSlices;
+		uint32_t m_numUses;
+		uint32_t m_lastSlice;  //!< Slice the previous frame left staged.
 		bool     m_haveLast;
 	};
 
@@ -259,15 +250,11 @@ namespace bgfx { namespace d3d11
 
 				// the ring's buffers go here rather than at renderer shutdown: this runs while the
 				// device is still alive, and a later pass over the shaders would not be
-				for (uint8_t jj = 0; jj < cbuffer.m_numSlices; ++jj)
+				for (uint32_t jj = 0; jj < cbuffer.m_numSlices; ++jj)
 				{
 					NativeConstantBufferSlice& slice = cbuffer.m_slices[jj];
 
-					// slice zero is m_buffer under another name, released once just below
-					if (0 != jj)
-					{
-						DX_RELEASE(slice.m_buffer, 0);
-					}
+					DX_RELEASE(slice.m_buffer, 0);
 
 					slice.m_buffer = NULL;
 
@@ -278,6 +265,8 @@ namespace bgfx { namespace d3d11
 					}
 				}
 
+				if (cbuffer.m_slices) bx::free(g_allocator, cbuffer.m_slices);
+				if (cbuffer.m_uses) bx::free(g_allocator, cbuffer.m_uses);
 				cbuffer.m_numSlices = 0;
 				cbuffer.m_numUses   = 0;
 				cbuffer.m_haveLast  = false;

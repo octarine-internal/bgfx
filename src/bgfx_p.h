@@ -3052,7 +3052,7 @@ namespace bgfx
 		virtual void createDynamicIndexBuffer(IndexBufferHandle _handle, uint32_t _size, uint16_t _flags) = 0;
 		virtual void updateDynamicIndexBuffer(IndexBufferHandle _handle, uint32_t _offset, uint32_t _size, const Memory* _mem) = 0;
 		virtual void destroyDynamicIndexBuffer(IndexBufferHandle _handle) = 0;
-		virtual void createDynamicVertexBuffer(VertexBufferHandle _handle, uint32_t _size, uint16_t _flags) = 0;
+		virtual void createDynamicVertexBuffer(VertexBufferHandle _handle, uint32_t _size, uint16_t _flags, VertexLayoutHandle _layout) = 0;
 		virtual void updateDynamicVertexBuffer(VertexBufferHandle _handle, uint32_t _offset, uint32_t _size, const Memory* _mem) = 0;
 		virtual void destroyDynamicVertexBuffer(VertexBufferHandle _handle) = 0;
 		virtual void createShader(ShaderHandle _handle, const Memory* _mem) = 0;
@@ -3686,6 +3686,8 @@ namespace bgfx
 				cmdbuf.write(vertexBufferHandle);
 				cmdbuf.write(allocSize);
 				cmdbuf.write(_flags);
+				const VertexLayoutHandle invalidLayout = BGFX_INVALID_HANDLE;
+				cmdbuf.write(invalidLayout);
 
 				m_dynVertexBufferAllocator.add(uint64_t(vertexBufferHandle.idx) << 32, allocSize);
 				ptr = m_dynVertexBufferAllocator.alloc(_size);
@@ -3694,7 +3696,7 @@ namespace bgfx
 			return ptr;
 		}
 
-		uint64_t allocVertexBuffer(uint32_t _size, uint16_t _flags)
+		uint64_t allocVertexBuffer(uint32_t _size, uint16_t _flags, VertexLayoutHandle _layout)
 		{
 			VertexBufferHandle vertexBufferHandle = { m_vertexBufferHandle.alloc() };
 
@@ -3712,6 +3714,7 @@ namespace bgfx
 			cmdbuf.write(vertexBufferHandle);
 			cmdbuf.write(_size);
 			cmdbuf.write(_flags);
+			cmdbuf.write(_layout);
 
 			setDebugName(convert(vertexBufferHandle), "Dynamic Vertex Buffer");
 
@@ -3739,7 +3742,7 @@ namespace bgfx
 			const uint32_t size = bx::strideAlign<16>(_num*_layout.m_stride, _layout.m_stride)+_layout.m_stride;
 
 			const uint64_t ptr = (0 != (_flags & BGFX_BUFFER_COMPUTE_READ_WRITE) )
-				? allocVertexBuffer(size, _flags)
+				? allocVertexBuffer(size, _flags, layoutHandle)
 				: allocDynamicVertexBuffer(size, _flags)
 				;
 
@@ -3798,7 +3801,7 @@ namespace bgfx
 				const uint32_t size = bx::strideAlign<16>(_mem->size, dvb.m_stride)+dvb.m_stride;
 
 				const uint64_t ptr = (0 != (dvb.m_flags & BGFX_BUFFER_COMPUTE_READ) )
-					? allocVertexBuffer(size, dvb.m_flags)
+					? allocVertexBuffer(size, dvb.m_flags, dvb.m_layoutHandle)
 					: allocDynamicVertexBuffer(size, dvb.m_flags)
 					;
 
@@ -3969,6 +3972,8 @@ namespace bgfx
 				cmdbuf.write(_size);
 				uint16_t flags = BGFX_BUFFER_NONE;
 				cmdbuf.write(flags);
+				const VertexLayoutHandle invalidLayout = BGFX_INVALID_HANDLE;
+				cmdbuf.write(invalidLayout);
 
 				const uint32_t size = 0
 					+ bx::alignUp<uint32_t>(sizeof(TransientVertexBuffer), 16)
@@ -4043,6 +4048,8 @@ namespace bgfx
 				cmdbuf.write(handle);
 				cmdbuf.write(size);
 				cmdbuf.write(flags);
+				const VertexLayoutHandle invalidLayout = BGFX_INVALID_HANDLE;
+				cmdbuf.write(invalidLayout);
 			}
 
 			return handle;

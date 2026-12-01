@@ -3015,7 +3015,9 @@ namespace bgfx
 					uint16_t flags;
 					_cmdbuf.read(flags);
 
-					m_renderCtx->createDynamicVertexBuffer(handle, size, flags);
+					VertexLayoutHandle layout;
+					_cmdbuf.read(layout);
+					m_renderCtx->createDynamicVertexBuffer(handle, size, flags, layout);
 				}
 				break;
 

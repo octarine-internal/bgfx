@@ -1777,10 +1777,9 @@ namespace bgfx { namespace d3d11
 			m_indexBuffers[_handle.idx].destroy();
 		}
 
-		void createDynamicVertexBuffer(VertexBufferHandle _handle, uint32_t _size, uint16_t _flags) override
+		void createDynamicVertexBuffer(VertexBufferHandle _handle, uint32_t _size, uint16_t _flags, VertexLayoutHandle _layout) override
 		{
-			VertexLayoutHandle layoutHandle = BGFX_INVALID_HANDLE;
-			m_vertexBuffers[_handle.idx].create(_size, NULL, layoutHandle, _flags);
+			m_vertexBuffers[_handle.idx].create(_size, NULL, _layout, _flags);
 		}
 
 		void updateDynamicVertexBuffer(VertexBufferHandle _handle, uint32_t _offset, uint32_t _size, const Memory* _mem) override
@@ -1832,9 +1831,9 @@ namespace bgfx { namespace d3d11
 
 		/// Octarine: picks a slice no draw recorded this frame can still be pointing at, growing
 		/// the ring if every existing one is spoken for.
-		uint8_t claimNativeConstantBufferSlice(NativeConstantBuffer& _cbuffer)
+		uint32_t claimNativeConstantBufferSlice(NativeConstantBuffer& _cbuffer)
 		{
-			for (uint8_t ii = 0; ii < _cbuffer.m_numSlices; ++ii)
+			for (uint32_t ii = 0; ii < _cbuffer.m_numSlices; ++ii)
 			{
 				if (_cbuffer.m_slices[ii].m_frame != m_nativeCBufferFrame)
 				{
@@ -1842,40 +1841,36 @@ namespace bgfx { namespace d3d11
 				}
 			}
 
-			if (_cbuffer.m_numSlices < kMaxNativeConstantBufferSlices)
+			D3D11_BUFFER_DESC desc;
+			desc.ByteWidth = (_cbuffer.m_size + 0xf) & ~0xf;
+			desc.Usage = D3D11_USAGE_DEFAULT;
+			desc.CPUAccessFlags = 0;
+			desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+			desc.MiscFlags = 0;
+			desc.StructureByteStride = 0;
+
+			ID3D11Buffer* buffer = NULL;
+			const HRESULT hr = m_device->CreateBuffer(&desc, NULL, &buffer);
+			BGFX_FATAL(SUCCEEDED(hr), bgfx::Fatal::UnableToInitialize, "Failed to allocate native constant buffer (%08x).", hr);
+			if (FAILED(hr))
 			{
-				const uint8_t idx = _cbuffer.m_numSlices++;
-				NativeConstantBufferSlice& slice = _cbuffer.m_slices[idx];
-
-				D3D11_BUFFER_DESC desc;
-				desc.ByteWidth = (_cbuffer.m_size + 0xf) & ~0xf;
-				desc.Usage = D3D11_USAGE_DEFAULT;
-				desc.CPUAccessFlags = 0;
-				desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-				desc.MiscFlags = 0;
-				desc.StructureByteStride = 0;
-
-				slice.m_buffer     = NULL;
-				slice.m_mirror     = NULL;
-				slice.m_mirrorSize = 0;
-				slice.m_frame      = 0;
-				DX_CHECK(m_device->CreateBuffer(&desc, NULL, &slice.m_buffer) );
-
-				return idx;
+				return UINT32_MAX;
 			}
 
-			// More distinct values in one frame than the ring can hold. Something has to alias,
-			// and for whatever aliases the cross pane leak the ring exists to stop is back.
-			BX_WARN(false
-				, "Native constant buffer b%d took more than %d distinct values in one frame."
-				, _cbuffer.m_slot
-				, kMaxNativeConstantBufferSlices
-				);
-			return 0;
+			if (_cbuffer.m_numSlices == _cbuffer.m_sliceCapacity)
+			{
+				_cbuffer.m_sliceCapacity = bx::max(4u, _cbuffer.m_sliceCapacity * 2);
+				_cbuffer.m_slices = (NativeConstantBufferSlice*)BX_REALLOC(g_allocator, _cbuffer.m_slices,
+					sizeof(NativeConstantBufferSlice) * _cbuffer.m_sliceCapacity);
+			}
+			const uint32_t idx = _cbuffer.m_numSlices++;
+			_cbuffer.m_slices[idx] = {};
+			_cbuffer.m_slices[idx].m_buffer = buffer;
+			return idx;
 		}
 
 		/// Octarine: uploads into one slice and records what it now holds.
-		void writeNativeConstantBufferSlice(NativeConstantBuffer& _cbuffer, uint8_t _slice
+		void writeNativeConstantBufferSlice(NativeConstantBuffer& _cbuffer, uint32_t _slice
 			, const void* _data, uint32_t _writable)
 		{
 			NativeConstantBufferSlice& slice = _cbuffer.m_slices[_slice];
@@ -1908,7 +1903,7 @@ namespace bgfx { namespace d3d11
 		/// Slices are keyed by content rather than by draw: a 57,600 byte block per draw would be
 		/// absurd, and repeating a value - the same pane again next frame, or a pane drawn twice
 		/// within one frame - has to be free. A frame that feeds a single value therefore uploads
-		/// nothing after the first and allocates nothing beyond the buffer that already existed.
+		/// nothing after the first and reuses the same slice.
 		uint32_t updateNativeConstantBuffer(ProgramHandle _handle, bool _fragment, uint8_t _slot
 			, const void* _data, uint32_t _size) override
 		{
@@ -1960,12 +1955,12 @@ namespace bgfx { namespace d3d11
 					}
 				}
 
-				uint8_t slice = UINT8_MAX;
+				uint32_t slice = UINT32_MAX;
 
 				// A slice that already holds these bytes, whether from earlier in this frame or
 				// from a previous one, is taken as is. That is what makes a pane free to revisit:
 				// two panes alternating settle onto two slices and stop uploading altogether.
-				for (uint8_t jj = 0; jj < cbuffer.m_numSlices; ++jj)
+				for (uint32_t jj = 0; jj < cbuffer.m_numSlices; ++jj)
 				{
 					const NativeConstantBufferSlice& candidate = cbuffer.m_slices[jj];
 
@@ -1978,9 +1973,13 @@ namespace bgfx { namespace d3d11
 					}
 				}
 
-				if (UINT8_MAX == slice)
+				if (UINT32_MAX == slice)
 				{
 					slice = claimNativeConstantBufferSlice(cbuffer);
+					if (UINT32_MAX == slice)
+					{
+						return m_nativeCBufferSet;
+					}
 					writeNativeConstantBufferSlice(cbuffer, slice, _data, writable);
 				}
 
@@ -1993,12 +1992,14 @@ namespace bgfx { namespace d3d11
 				// submitted from here belongs to this one
 				++m_nativeCBufferSet;
 
-				if (cbuffer.m_numUses < kMaxNativeConstantBufferUses)
+				if (cbuffer.m_numUses == cbuffer.m_useCapacity)
 				{
-					++cbuffer.m_numUses;
+					cbuffer.m_useCapacity = bx::max(8u, cbuffer.m_useCapacity * 2);
+					cbuffer.m_uses = (NativeConstantBufferUse*)BX_REALLOC(g_allocator, cbuffer.m_uses,
+						sizeof(NativeConstantBufferUse) * cbuffer.m_useCapacity);
 				}
 
-				NativeConstantBufferUse& use = cbuffer.m_uses[cbuffer.m_numUses-1];
+				NativeConstantBufferUse& use = cbuffer.m_uses[cbuffer.m_numUses++];
 				use.m_set   = m_nativeCBufferSet;
 				use.m_slice = slice;
 
@@ -2827,7 +2828,7 @@ namespace bgfx { namespace d3d11
 			{
 				// the last slice staged at or before this draw was recorded. The list is short -
 				// one entry per distinct value the frame fed, so one in the ordinary case.
-				for (uint8_t jj = _cbuffer.m_numUses; 0 != jj; --jj)
+				for (uint32_t jj = _cbuffer.m_numUses; 0 != jj; --jj)
 				{
 					const NativeConstantBufferUse& use = _cbuffer.m_uses[jj-1];
 
@@ -2838,6 +2839,10 @@ namespace bgfx { namespace d3d11
 				}
 			}
 
+			if (_cbuffer.m_haveLast && _cbuffer.m_ringFrame != m_nativeCBufferFrame)
+			{
+				return _cbuffer.m_slices[_cbuffer.m_lastSlice].m_buffer;
+			}
 			return _cbuffer.m_buffer;
 		}
 
@@ -4306,7 +4311,7 @@ namespace bgfx { namespace d3d11
 		/// stages, and how many UAVs, so the next one binds up to the last stage in use - or still
 		/// bound, to clear it - instead of the whole BGFX_CONFIG_MAX_TEXTURE_SAMPLERS range.
 		uint32_t m_numBoundStages = BGFX_CONFIG_MAX_TEXTURE_SAMPLERS;
-		uint32_t m_numBoundUavs = BGFX_CONFIG_MAX_TEXTURE_SAMPLERS;
+		uint32_t m_numBoundUavs = 0;
 
 		/// Octarine: what the state setters last put on the context, and the sampler the last lookup
 		/// found, so a draw asking for the state already bound costs a compare instead of a hash, a
@@ -4564,6 +4569,12 @@ namespace bgfx { namespace d3d11
 				, &m_uav
 				) );
 		}
+		else if (m_dynamic && (structured || rawBuffer))
+		{
+			desc.Usage = D3D11_USAGE_DEFAULT;
+			desc.CPUAccessFlags = 0;
+			DX_CHECK(device->CreateBuffer(&desc, NULL, &m_ptr) );
+		}
 		else if (m_dynamic)
 		{
 #if USE_D3D11_STAGING_BUFFER
@@ -4634,6 +4645,13 @@ namespace bgfx { namespace d3d11
 	{
 		ID3D11DeviceContext* deviceCtx = s_renderD3D11->m_deviceCtx;
 		BX_ASSERT(m_dynamic, "Must be dynamic!");
+
+		if (0 != (m_flags & (BGFX_BUFFER_RAW | BGFX_BUFFER_STRUCTURED)))
+		{
+			const D3D11_BOX box = { _offset, 0, 0, _offset + _size, 1, 1 };
+			deviceCtx->UpdateSubresource(m_ptr, 0, &box, _data, 0, 0);
+			return;
+		}
 
 #if USE_D3D11_STAGING_BUFFER
 		BX_UNUSED(_discard);
@@ -5169,6 +5187,7 @@ namespace bgfx { namespace d3d11
 			{
 				NativeVertexAttrib& attrib = m_nativeAttribs[ii];
 				bx::memSet(&attrib, 0, sizeof(attrib) );
+				bx::memSet(&attrib, 0, sizeof(attrib) );
 
 				uint8_t nameSize = 0;
 				bx::read(&reader, nameSize, bx::ErrorAssert{});
@@ -5187,6 +5206,13 @@ namespace bgfx { namespace d3d11
 			}
 
 			m_numNativeAttribs = numNative;
+			if (numNative != 0 && isShaderType(magic, 'V'))
+			{
+				bx::HashMurmur2A layoutHash;
+				layoutHash.begin(m_hash);
+				layoutHash.add(m_nativeAttribs, numNative * sizeof(NativeVertexAttrib));
+				m_hash = layoutHash.end();
+			}
 
 			uint8_t numCBuffers = 0;
 			bx::read(&reader, numCBuffers, bx::ErrorAssert{});
@@ -5231,10 +5257,7 @@ namespace bgfx { namespace d3d11
 					DX_CHECK(s_renderD3D11->m_device->CreateBuffer(&desc, NULL, &cbuffer.m_buffer) );
 				}
 
-				// slice zero is the buffer just made, so a buffer nothing ever feeds from outside
-				// costs the ring exactly nothing
-				cbuffer.m_slices[0].m_buffer = cbuffer.m_buffer;
-				cbuffer.m_numSlices = 1;
+
 			}
 
 			m_numNativeCBuffers = numCBuffers;
