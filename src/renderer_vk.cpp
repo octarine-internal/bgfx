@@ -1650,6 +1650,7 @@ VK_IMPORT_INSTANCE
 						&& s_extension[Extension::EXT_robustness2].m_supported
 						&& robustness2Features.nullDescriptor
 						;
+					m_nativePartialBinding = VK_NULL_HANDLE == m_device && vulkan12Features.descriptorBindingPartiallyBound;
 
 					if (NULL != getenv("OCT_VK_TRACE") )
 					{
@@ -5753,6 +5754,7 @@ VK_IMPORT_DEVICE
 		/// Octarine: VK_EXT_robustness2's nullDescriptor is on, so an unbound native resource can
 		/// be written as VK_NULL_HANDLE and read as zero.
 		bool m_nativeNullDescriptor = false;
+		bool m_nativePartialBinding = false;
 		/// Octarine: the same two counters the D3D11 flavour keeps; see its comments.
 		uint32_t m_nativeCBufferFrame = 1;
 		uint32_t m_nativeCBufferSet = 0;
@@ -6738,6 +6740,10 @@ VK_DESTROY
 			// generate descriptor set layout hash
 			bx::HashMurmur2A murmur;
 			murmur.begin();
+#if BGFX_CONFIG_OCT_NATIVE_SHADERS
+			const bool partial = m_vsh->m_native && s_renderVK->m_nativePartialBinding;
+			murmur.add(partial);
+#endif // BGFX_CONFIG_OCT_NATIVE_SHADERS
 			murmur.add(m_vsh->m_bindings, sizeof(VkDescriptorSetLayoutBinding) * m_vsh->m_numBindings);
 
 			if (NULL != m_fsh)
@@ -6797,6 +6803,27 @@ VK_DESTROY
 				dslci.flags = 0;
 				dslci.bindingCount = numBindings;
 				dslci.pBindings = bindings;
+
+#if BGFX_CONFIG_OCT_NATIVE_SHADERS
+				// The native image heap aliases different image types. Only dynamically used indices belong to each type.
+				VkDescriptorBindingFlags flags[BX_COUNTOF(bindings)] = {};
+				VkDescriptorSetLayoutBindingFlagsCreateInfo bindingFlags = {};
+				if (partial)
+				{
+					for (uint32_t ii = 0; ii < numBindings; ++ii)
+					{
+						if (VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE == bindings[ii].descriptorType && bindings[ii].descriptorCount > 1)
+						{
+							flags[ii] = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
+						}
+					}
+
+					bindingFlags.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+					bindingFlags.bindingCount = numBindings;
+					bindingFlags.pBindingFlags = flags;
+					dslci.pNext = &bindingFlags;
+				}
+#endif // BGFX_CONFIG_OCT_NATIVE_SHADERS
 
 				VK_CHECK(vkCreateDescriptorSetLayout(
 					  s_renderVK->m_device
