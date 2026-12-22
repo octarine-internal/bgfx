@@ -5427,6 +5427,22 @@ VK_IMPORT_DEVICE
 			return result;
 		}
 
+		/// Octarine: memory for an image, from video memory or, when that is full, from any memory type
+		/// the image allows. The game fills video memory to the brim, and an image left without memory
+		/// crashes the driver as soon as a view of it is created or a barrier names it.
+		VkResult allocateImageMemory(const VkMemoryRequirements* _requirements, ::VkDeviceMemory* _memory) const
+		{
+			const VkResult result = allocateMemory(_requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, _memory);
+
+			if (VK_SUCCESS != result)
+			{
+				BX_TRACE("allocateImageMemory: video memory failed %d: %s, trying any memory type.", result, getName(result) );
+				return allocateMemory(_requirements, 0, _memory);
+			}
+
+			return result;
+		}
+
 		VkResult allocateDeviceMemory(uint32_t _memoryTypeBits, VkMemoryPropertyFlags _propertyFlags, uint64_t _size, ::VkDeviceMemory* _memory) const
 		{
 			VkMemoryAllocateInfo ma;
@@ -7416,7 +7432,7 @@ VK_DESTROY
 		VkMemoryRequirements imageMemReq;
 		vkGetImageMemoryRequirements(device, m_textureImage, &imageMemReq);
 
-		result = s_renderVK->allocateMemory(&imageMemReq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &m_textureDeviceMem);
+		result = s_renderVK->allocateImageMemory(&imageMemReq, &m_textureDeviceMem);
 		if (VK_SUCCESS != result)
 		{
 			BX_TRACE("Create texture image error: allocateMemory failed %d: %s.", result, getName(result) );
@@ -7459,7 +7475,7 @@ VK_DESTROY
 			VkMemoryRequirements imageMemReq_resolve;
 			vkGetImageMemoryRequirements(device, m_singleMsaaImage, &imageMemReq_resolve);
 
-			result = s_renderVK->allocateMemory(&imageMemReq_resolve, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &m_singleMsaaDeviceMem);
+			result = s_renderVK->allocateImageMemory(&imageMemReq_resolve, &m_singleMsaaDeviceMem);
 			if (VK_SUCCESS != result)
 			{
 				BX_TRACE("Create texture image error: allocateMemory failed %d: %s.", result, getName(result) );

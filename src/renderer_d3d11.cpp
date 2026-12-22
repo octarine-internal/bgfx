@@ -4646,6 +4646,12 @@ namespace bgfx { namespace d3d11
 		ID3D11DeviceContext* deviceCtx = s_renderD3D11->m_deviceCtx;
 		BX_ASSERT(m_dynamic, "Must be dynamic!");
 
+		// Octarine: a buffer the device had no memory for, or was removed before, does not exist
+		if (NULL == m_ptr)
+		{
+			return;
+		}
+
 		if (0 != (m_flags & (BGFX_BUFFER_RAW | BGFX_BUFFER_STRUCTURED)))
 		{
 			const D3D11_BOX box = { _offset, 0, 0, _offset + _size, 1, 1 };
@@ -4681,8 +4687,13 @@ namespace bgfx { namespace d3d11
 #else
 		if (_discard)
 		{
+			// Octarine: Map fails on a removed device and when memory runs out
 			D3D11_MAPPED_SUBRESOURCE mapped;
-			DX_CHECK(deviceCtx->Map(m_ptr, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped) );
+			if (FAILED(deviceCtx->Map(m_ptr, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped) )
+			||  NULL == mapped.pData)
+			{
+				return;
+			}
 			bx::memCopy( (uint8_t*)mapped.pData + _offset, _data, _size);
 			deviceCtx->Unmap(m_ptr, 0);
 		}
@@ -4711,8 +4722,11 @@ namespace bgfx { namespace d3d11
 
 			ID3D11Device* device = s_renderD3D11->m_device;
 
-			ID3D11Buffer* ptr;
-			DX_CHECK(device->CreateBuffer(&desc, &srd, &ptr) );
+			ID3D11Buffer* ptr = NULL;
+			if (FAILED(device->CreateBuffer(&desc, &srd, &ptr) ) )
+			{
+				return;
+			}
 
 			deviceCtx->CopySubresourceRegion(m_ptr
 				, 0
